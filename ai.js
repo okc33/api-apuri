@@ -6,9 +6,40 @@ const ALLOWED_CATEGORIES = new Set([
   'indoor_warmup',
   'outdoor_walk'
 ]);
+const ALLOWED_PERSONAS = new Set(['dog', 'grandma', 'operator', 'scientist', 'lady', 'sergeant', 'blackcat']);
 
 export function getAiEndpoint() {
   return String(globalThis.WEATHER_MISSION_AI_ENDPOINT || DEFAULT_AI_ENDPOINT).trim();
+}
+
+export function getDiagnosisEndpoint() {
+  const endpoint = getAiEndpoint();
+  return endpoint ? endpoint.replace(/\/api\/missions\/?$/, '/api/diagnosis') : '';
+}
+
+export function fallbackDiagnosis(answers = {}) {
+  const values = Object.values(answers).join(' ');
+  const gentle = /やさし|ゆっくり|休|励まし/.test(values);
+  const strict = /厳し|指示|締切|はっきり/.test(values);
+  const experiment = /試|実験|データ|面白/.test(values);
+  const id = experiment ? 'scientist' : strict ? 'sergeant' : gentle ? 'grandma' : 'operator';
+  return { type: gentle ? '丁寧に整えるタイプ' : strict ? '号令で動けるタイプ' : experiment ? '好奇心で動けるタイプ' : '状況を見て動くタイプ', analysis: '無理なく始められる具体的な一歩と、気分に合わせた声かけが相性よさそうです。', recommendedPersonaId: id, reason: '回答から、行動を始めるきっかけと続けやすい距離感を重視しました。', greeting: '今日からあなたの機体をサポートします。まずは小さな一歩から始めましょう。' };
+}
+
+export async function diagnosePilot(answers, signal) {
+  const endpoint = getDiagnosisEndpoint();
+  if (!endpoint) return { ...fallbackDiagnosis(answers), source: 'local' };
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  if (signal) signal.addEventListener('abort', () => controller.abort(), { once: true });
+  try {
+    const response = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ answers }), signal: controller.signal });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+    if (!ALLOWED_PERSONAS.has(payload.recommendedPersonaId)) throw new Error('診断結果のパイロットIDが不正です');
+    return { ...payload, source: 'gemini' };
+  } catch { return { ...fallbackDiagnosis(answers), source: 'local' }; }
+  finally { clearTimeout(timeout); }
 }
 
 export function buildMissionRequest(weather, baseMission, preferences) {

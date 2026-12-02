@@ -5,6 +5,7 @@ const CANDIDATE_MODELS = [
   'gemini-2.5-flash-lite'
 ];
 const MAX_BODY_BYTES = 16_000;
+const ALLOWED_PERSONAS = new Set(['dog', 'grandma', 'operator', 'scientist', 'lady', 'sergeant', 'blackcat']);
 
 const allowedCategories = new Set([
   'indoor_stretch',
@@ -94,6 +95,20 @@ function extractJson(text) {
   const end = text.lastIndexOf('}');
   if (start < 0 || end <= start) throw new Error('Model did not return JSON');
   return JSON.parse(text.slice(start, end + 1));
+}
+
+function diagnosisPrompt(answers) {
+  return `あなたはLife Pilot: Rebootの相性診断AIです。医学的診断はせず、行動サポートの相性だけを判定してください。回答を分析し、必ず次のJSONだけを返してください。recommendedPersonaIdは dog, grandma, operator, scientist, lady, sergeant, blackcat のいずれかです。typeとanalysisとreasonとgreetingは日本語の短文にしてください。\n{"type":string,"analysis":string,"recommendedPersonaId":string,"reason":string,"greeting":string}\n回答:${JSON.stringify(answers)}`;
+}
+
+async function diagnoseWithGemini(env, answers) {
+  const result = await callGeminiModel(getCandidateModels(env)[0], env.GEMINI_API_KEY, diagnosisPrompt(answers));
+  if (!result.ok) throw new Error('Gemini diagnosis request failed');
+  const text = result.data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+  const payload = extractJson(text);
+  if (!ALLOWED_PERSONAS.has(payload.recommendedPersonaId)) throw new Error('Invalid recommended persona');
+  for (const key of ['type', 'analysis', 'reason', 'greeting']) if (!String(payload[key] || '').trim()) throw new Error('Incomplete diagnosis');
+  return { type: String(payload.type).slice(0, 80), analysis: String(payload.analysis).slice(0, 240), recommendedPersonaId: payload.recommendedPersonaId, reason: String(payload.reason).slice(0, 240), greeting: String(payload.greeting).slice(0, 240) };
 }
 
 function validatePayload(payload) {
@@ -265,6 +280,9 @@ export default {
 
     try {
       const input = await request.json();
+      if (pathname.endsWith('/api/diagnosis')) {
+        return json(await diagnoseWithGemini(env, input.answers || {}), 200, origin);
+      }
       const { missions, model } = await generateMissionsWithFallback(env, input);
       return json({ missions, source: 'gemini', model }, 200, origin);
     } catch (error) {
