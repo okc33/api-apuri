@@ -18,6 +18,8 @@
 - `ai.js`: 診断API呼び出し、推薦IDのホワイトリスト検証、ローカル診断。
 - `worker/src/index.js`: `/api/diagnosis` を追加。Worker SecretのGeminiキーはクライアントへ公開しない。Worker側でもJSONと推薦IDを検証。
 - `index.html` / `app.js` / `style.css`: 診断開始・結果・7人一覧・変更UI、各画面への選択中パイロット反映。
+- `assets/art/pilot-*.png`: 女性教官の既存ドット絵テイストに合わせた7体の立ち絵。キャラクター選択時にホーム、ミッション、達成画面へ差し替え表示。
+- Google Fonts (`DotGothic16` / `Press Start 2P`) の読み込みを復元し、既存のレトロUIフォントを維持。
 - 旧プロフィールID (`teacher`, `butler`, `announcer`, `collector`) は新IDへ安全に移行。
 
 ### 未実装
