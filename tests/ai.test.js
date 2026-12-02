@@ -61,4 +61,35 @@ const disallowedHealthRes = await worker.fetch(
 assert.equal(disallowedHealthRes.status, 200);
 assert.equal(disallowedHealthRes.headers.get('Access-Control-Allow-Origin'), 'https://okc33.github.io');
 
+const validIndoor = {
+  ...valid,
+  title: '室内ストレッチ',
+  category: 'indoor_stretch'
+};
+
+const outdoorFiltered = validateMissionCandidates([valid, validIndoor], weather, baseMission, { environment: 'outdoor' });
+assert.equal(outdoorFiltered.length, 1);
+assert.equal(outdoorFiltered[0].category, 'outdoor_walk');
+assert.equal(outdoorFiltered[0].safetyFallbackApplied, false);
+
+const indoorFiltered = validateMissionCandidates([valid, validIndoor], weather, baseMission, { environment: 'indoor' });
+assert.equal(indoorFiltered.length, 1);
+assert.equal(indoorFiltered[0].category, 'indoor_stretch');
+
+for (const unsafeWeather of [
+  { current: { isSevere: true }, daily: { tempMax: 24, precipProbMax: 50 } },
+  { current: { isSevere: false }, daily: { tempMax: 36.5, precipProbMax: 10 } },
+  { current: { isSevere: false }, daily: { tempMax: 8.0, precipProbMax: 10 } },
+  { current: { isSevere: false }, daily: { tempMax: null, precipProbMax: 10 } }
+]) {
+  const safeIndoor = validateMissionCandidates([validIndoor], unsafeWeather, baseMission, { environment: 'outdoor' });
+  assert.equal(safeIndoor.length, 1);
+  assert.equal(safeIndoor[0].category, 'indoor_stretch');
+  assert.equal(safeIndoor[0].safetyFallbackApplied, true);
+  assert.throws(
+    () => validateMissionCandidates([valid], unsafeWeather, baseMission, { environment: 'outdoor' }),
+    /unsafe outdoor/
+  );
+}
+
 console.log('AI candidate validation tests passed');

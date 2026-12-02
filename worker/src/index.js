@@ -49,13 +49,40 @@ function json(data, status = 200, origin = '*') {
   });
 }
 
+function isOutdoorBlocked(weather) {
+  const rawTempMax = weather?.tempMax;
+  const tempMax = rawTempMax === null || rawTempMax === undefined || rawTempMax === '' ? NaN : Number(rawTempMax);
+  return Boolean(weather?.isSevere)
+    || !Number.isFinite(tempMax)
+    || tempMax >= 35
+    || tempMax < 10;
+}
+
+function resolveEffectiveEnvironment(weather, preferences) {
+  const requested = String(preferences?.environment || 'any');
+  if (requested === 'outdoor' && isOutdoorBlocked(weather)) return 'indoor';
+  if (requested === 'indoor' || requested === 'outdoor') return requested;
+  return 'any';
+}
+
 function promptFor(input) {
+  const effectiveEnv = resolveEffectiveEnvironment(input?.weather, input?.preferences);
+  const targetMinutes = Number(input?.preferences?.durationMinutes) || 10;
+  const envRule = effectiveEnv === 'outdoor'
+    ? 'ユーザーは「屋外(outdoor)」を希望しており、屋外活動が安全な気象条件です。全件の category を必ず "outdoor_walk" にしてください（降水確率が高い場合は雨具・足元の注意を safetyNote に記載し、内容を変えて複数候補を作ってください）。'
+    : effectiveEnv === 'indoor'
+      ? '屋内活動が指定または安全上必要です。全件の category を必ず "indoor_stretch", "indoor_exercise", "indoor_warmup" のいずれかにし、"outdoor_walk" は含めないでください。'
+      : '場所はおまかせ(any)です。天候と気分に合うものを屋内・屋外から安全に選んでください。';
+
   return `あなたは安全重視の生活改善アプリのミッション生成AIです。
-天気とユーザー希望を読み、実行しやすいミッションを最大3件JSONで生成してください。
-大雨・雷雨、最高気温35度以上、最高気温10度未満では屋外活動を提案しないでください。
-医療行為、危険な運動、長時間の激しい運動は提案しないでください。
-許可カテゴリは indoor_stretch, indoor_exercise, indoor_warmup, outdoor_walk のみです。
-所要時間は3〜30分の整数にしてください。
+天気とユーザー希望を読み、実行しやすいミッションを2〜3件JSONで生成してください。
+安全ルール（最優先）:
+- 大雨・雷雨（isSevere=true）、最高気温35度以上、最高気温10度未満、または気温不明時は屋外活動（outdoor_walk）を絶対に提案しないでください。
+- 医療行為、危険な運動、長時間の激しい運動は提案しないでください。
+指定条件:
+- ${envRule}
+- 所要時間は希望（${targetMinutes}分前後）を優先し、3〜30分の整数にしてください。
+- 許可カテゴリは indoor_stretch, indoor_exercise, indoor_warmup, outdoor_walk のみです。
 JSON以外は返さず、形式は {"missions":[{"title":string,"description":string,"reason":string,"category":string,"durationMinutes":number,"safetyNote":string}]} としてください。
 
 入力:
@@ -71,16 +98,21 @@ function extractJson(text) {
 
 function validatePayload(payload) {
   if (!payload || !Array.isArray(payload.missions)) throw new Error('Invalid model payload');
-  const tempMax = Number(payload.weather?.tempMax);
-  const severe = Boolean(payload.weather?.isSevere);
-  return payload.missions.slice(0, 3).filter((m) => {
-    const duration = Number(m.durationMinutes);
-    if (!m.title || !m.description || !m.reason) return false;
-    if (!allowedCategories.has(m.category)) return false;
-    if (!Number.isInteger(duration) || duration < 3 || duration > 30) return false;
-    if ((severe || tempMax >= 35 || tempMax < 10) && m.category === 'outdoor_walk') return false;
-    return true;
-  });
+  const outdoorBlocked = isOutdoorBlocked(payload.weather);
+  const effectiveEnv = resolveEffectiveEnvironment(payload.weather, payload.preferences);
+  return payload.missions
+    .slice(0, 5)
+    .map((m) => ({ ...m, durationMinutes: Number(m?.durationMinutes) }))
+    .filter((m) => {
+      if (!m.title || !m.description || !m.reason) return false;
+      if (!allowedCategories.has(m.category)) return false;
+      if (!Number.isInteger(m.durationMinutes) || m.durationMinutes < 3 || m.durationMinutes > 30) return false;
+      if (outdoorBlocked && m.category === 'outdoor_walk') return false;
+      if (effectiveEnv === 'indoor' && m.category === 'outdoor_walk') return false;
+      if (effectiveEnv === 'outdoor' && m.category !== 'outdoor_walk') return false;
+      return true;
+    })
+    .slice(0, 3);
 }
 
 function getCandidateModels(env) {
@@ -90,27 +122,53 @@ function getCandidateModels(env) {
     : CANDIDATE_MODELS;
 }
 
+function generationConfigFor(model) {
+  const config = {
+    temperature: 0.7,
+    maxOutputTokens: 2048,
+    responseMimeType: 'application/json'
+  };
+  if (model.startsWith('gemini-3')) {
+    config.thinkingConfig = { thinkingLevel: 'MINIMAL' };
+  } else if (model.startsWith('gemini-2.5')) {
+    config.thinkingConfig = { thinkingBudget: 0 };
+  }
+  return config;
+}
+
 async function callGeminiModel(model, apiKey, prompt) {
-  const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey
-      },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: 0.7,
-          maxOutputTokens: 1500,
-          responseMimeType: 'application/json'
-        }
-      })
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey
+        },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: generationConfigFor(model)
+        }),
+        signal: controller.signal
+      }
+    );
+    const data = await response.json().catch(() => ({}));
+    return { ok: response.ok, status: response.status, data, model };
+  } catch (error) {
+    if (error?.name === 'AbortError') {
+      return { ok: false, status: 504, data: { error: { message: 'Upstream model timed out (8s)' } }, model };
     }
-  );
-  const data = await response.json().catch(() => ({}));
-  return { ok: response.ok, status: response.status, data, model };
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function isRetryableStatus(status) {
+  return status === 404 || status === 429 || status >= 500;
 }
 
 async function discoverFlashModels(apiKey) {
@@ -132,25 +190,61 @@ async function discoverFlashModels(apiKey) {
   }
 }
 
-async function generateWithFallback(env, prompt) {
+function tryExtractValidMissions(input, result) {
+  const text = result.data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+  const missions = validatePayload({ ...input, ...extractJson(text) });
+  if (!missions.length) throw new Error('Gemini returned no safe missions');
+  return missions;
+}
+
+async function generateMissionsWithFallback(env, input) {
+  const prompt = promptFor(input);
   const tried = new Set();
-  let lastResult = null;
+  let lastError = null;
+
+  const attemptModel = async (model) => {
+    tried.add(model);
+    const result = await callGeminiModel(model, env.GEMINI_API_KEY, prompt);
+    if (!result.ok) {
+      const detail = result.data?.error?.message ? `: ${result.data.error.message}` : '';
+      const error = new Error(`Gemini API request failed (HTTP ${result.status})${detail}`);
+      error.code = 'GEMINI_REQUEST_FAILED';
+      error.retryable = isRetryableStatus(result.status);
+      throw error;
+    }
+    try {
+      const missions = tryExtractValidMissions(input, result);
+      return { missions, model };
+    } catch (parseError) {
+      const error = parseError instanceof Error ? parseError : new Error('Invalid Gemini response');
+      error.code = error.message === 'Gemini returned no safe missions' ? 'NO_SAFE_MISSION' : 'INVALID_GEMINI_RESPONSE';
+      error.retryable = true;
+      throw error;
+    }
+  };
 
   for (const model of getCandidateModels(env)) {
-    tried.add(model);
-    lastResult = await callGeminiModel(model, env.GEMINI_API_KEY, prompt);
-    if (lastResult.ok || lastResult.status !== 404) return lastResult;
+    try {
+      return await attemptModel(model);
+    } catch (error) {
+      lastError = error;
+      if (!error.retryable) throw error;
+    }
   }
 
-  const discovered = await discoverFlashModels(env.GEMINI_API_KEY);
+  const discovered = (await discoverFlashModels(env.GEMINI_API_KEY))
+    .filter((model) => !tried.has(model))
+    .slice(0, 2);
   for (const model of discovered) {
-    if (tried.has(model)) continue;
-    tried.add(model);
-    lastResult = await callGeminiModel(model, env.GEMINI_API_KEY, prompt);
-    if (lastResult.ok || lastResult.status !== 404) return lastResult;
+    try {
+      return await attemptModel(model);
+    } catch (error) {
+      lastError = error;
+      if (!error.retryable) throw error;
+    }
   }
 
-  return lastResult;
+  throw lastError || new Error('AI request failed');
 }
 
 export default {
@@ -171,21 +265,14 @@ export default {
 
     try {
       const input = await request.json();
-      const result = await generateWithFallback(env, promptFor(input));
-      if (!result?.ok) {
-        const detail = result?.data?.error?.message ? `: ${result.data.error.message}` : '';
-        return json(
-          { error: `Gemini API request failed (HTTP ${result?.status ?? 502})${detail}`, code: 'GEMINI_REQUEST_FAILED' },
-          502,
-          origin
-        );
-      }
-      const text = result.data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-      const missions = validatePayload({ ...input, ...extractJson(text) });
-      if (!missions.length) return json({ error: 'Gemini returned no safe missions', code: 'NO_SAFE_MISSION' }, 502, origin);
-      return json({ missions, source: 'gemini', model: result.model }, 200, origin);
+      const { missions, model } = await generateMissionsWithFallback(env, input);
+      return json({ missions, source: 'gemini', model }, 200, origin);
     } catch (error) {
-      return json({ error: error instanceof Error ? error.message : 'AI request failed', code: 'INVALID_GEMINI_RESPONSE' }, 502, origin);
+      return json(
+        { error: error instanceof Error ? error.message : 'AI request failed', code: error?.code || 'INVALID_GEMINI_RESPONSE' },
+        502,
+        origin
+      );
     }
   }
 };

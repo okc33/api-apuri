@@ -40,7 +40,7 @@ export async function generateMissionCandidates({ weather, baseMission, preferen
   if (!endpoint) throw new Error('AI endpoint is not configured');
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 15000);
+  const timeout = setTimeout(() => controller.abort(), 25000);
   if (signal) signal.addEventListener('abort', () => controller.abort(), { once: true });
   try {
     const response = await fetch(endpoint, {
@@ -59,7 +59,7 @@ export async function generateMissionCandidates({ weather, baseMission, preferen
     }
     return validateMissionCandidates(payload.missions, weather, baseMission, preferences);
   } catch (error) {
-    if (error.name === 'AbortError') throw new Error('AI候補生成がタイムアウトしました（15秒）');
+    if (error.name === 'AbortError') throw new Error('AI候補生成がタイムアウトしました（25秒）');
     if (error instanceof TypeError) throw new Error('AI Workerへ接続できません。URL・公開設定・CORSを確認してください。');
     throw error;
   } finally {
@@ -79,14 +79,24 @@ export async function checkAiHealth() {
   return payload;
 }
 
+export function isOutdoorBlocked(weather) {
+  const rawTempMax = weather?.daily?.tempMax;
+  const tempMax = rawTempMax === null || rawTempMax === undefined || rawTempMax === '' ? NaN : Number(rawTempMax);
+  return Boolean(weather?.current?.isSevere)
+    || !Number.isFinite(tempMax)
+    || tempMax >= 35
+    || tempMax < 10;
+}
+
 export function validateMissionCandidates(missions, weather, baseMission, preferences = {}) {
   if (!Array.isArray(missions)) throw new Error('AI response must contain missions[]');
 
-  const outdoorBlocked = Boolean(weather.current?.isSevere)
-    || Number(weather.daily?.tempMax) >= 35
-    || Number(weather.daily?.tempMax) < 10;
+  const outdoorBlocked = isOutdoorBlocked(weather);
+  const requestedEnv = preferences?.environment || 'any';
+  const safetyFallbackApplied = requestedEnv === 'outdoor' && outdoorBlocked;
+  const effectiveEnv = safetyFallbackApplied ? 'indoor' : requestedEnv;
 
-  const result = missions.slice(0, 3).map((mission, index) => {
+  const normalized = missions.slice(0, 5).map((mission, index) => {
     if (!mission || typeof mission !== 'object') throw new Error('Invalid AI mission');
     const title = String(mission.title || '').trim().slice(0, 80);
     const description = String(mission.description || '').trim().slice(0, 240);
@@ -102,12 +112,6 @@ export function validateMissionCandidates(missions, weather, baseMission, prefer
     if (outdoorBlocked && category === 'outdoor_walk') {
       throw new Error('AI suggested an unsafe outdoor mission');
     }
-    if (preferences.environment === 'indoor' && category === 'outdoor_walk') {
-      throw new Error('AI mission does not match indoor preference');
-    }
-    if (preferences.environment === 'outdoor' && category !== 'outdoor_walk') {
-      throw new Error('AI mission does not match outdoor preference');
-    }
     return {
       missionId: `ai_mission_${Date.now()}_${index}`,
       ruleId: 'AI_GENERATED',
@@ -121,10 +125,21 @@ export function validateMissionCandidates(missions, weather, baseMission, prefer
       completed: false,
       generatedAt: new Date().toISOString(),
       source: 'ai',
-      baseRuleId: baseMission.ruleId
+      baseRuleId: baseMission.ruleId,
+      safetyFallbackApplied
     };
   });
 
-  if (!result.length) throw new Error('AI returned no usable missions');
-  return result;
+  const filtered = normalized.filter((mission) => {
+    if (effectiveEnv === 'indoor') return mission.category !== 'outdoor_walk';
+    if (effectiveEnv === 'outdoor') return mission.category === 'outdoor_walk';
+    return true;
+  }).slice(0, 3);
+
+  if (!filtered.length) {
+    if (effectiveEnv === 'indoor') throw new Error('AI mission does not match indoor preference');
+    if (effectiveEnv === 'outdoor') throw new Error('AI mission does not match outdoor preference');
+    throw new Error('AI returned no usable missions');
+  }
+  return filtered;
 }
