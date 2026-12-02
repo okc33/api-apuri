@@ -1,4 +1,9 @@
-const MODEL = 'gemini-2.5-flash-lite';
+const CANDIDATE_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.5-flash',
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite'
+];
 const MAX_BODY_BYTES = 16_000;
 
 const allowedCategories = new Set([
@@ -8,14 +13,38 @@ const allowedCategories = new Set([
   'outdoor_walk'
 ]);
 
+function isLocalDevOrigin(origin) {
+  return /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+}
+
+function resolveCorsOrigin(request, env) {
+  const configured = String(env.ALLOWED_ORIGIN || '*')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
+  if (!configured.length || configured.includes('*')) return '*';
+  const requestOrigin = request.headers.get('Origin') || '';
+  if (requestOrigin && (configured.includes(requestOrigin) || isLocalDevOrigin(requestOrigin))) {
+    return requestOrigin;
+  }
+  return configured[0];
+}
+
+function corsHeaders(origin) {
+  return {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Vary': 'Origin'
+  };
+}
+
 function json(data, status = 200, origin = '*') {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      'Access-Control-Allow-Origin': origin,
-      'Access-Control-Allow-Headers': 'Content-Type',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS'
+      ...corsHeaders(origin)
     }
   });
 }
@@ -54,10 +83,82 @@ function validatePayload(payload) {
   });
 }
 
+function getCandidateModels(env) {
+  const configured = String(env.GEMINI_MODEL || '').trim();
+  return configured
+    ? [configured, ...CANDIDATE_MODELS.filter((m) => m !== configured)]
+    : CANDIDATE_MODELS;
+}
+
+async function callGeminiModel(model, apiKey, prompt) {
+  const response = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey
+      },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: {
+          temperature: 0.7,
+          maxOutputTokens: 1500,
+          responseMimeType: 'application/json'
+        }
+      })
+    }
+  );
+  const data = await response.json().catch(() => ({}));
+  return { ok: response.ok, status: response.status, data, model };
+}
+
+async function discoverFlashModels(apiKey) {
+  try {
+    const response = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
+      headers: { 'x-goog-api-key': apiKey }
+    });
+    if (!response.ok) return [];
+    const data = await response.json().catch(() => ({}));
+    const models = Array.isArray(data.models) ? data.models : [];
+    const ids = models
+      .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+      .map((m) => String(m.name || '').replace(/^models\//, ''))
+      .filter(Boolean);
+    const flashIds = ids.filter((id) => id.includes('flash') && !id.includes('tts') && !id.includes('image') && !id.includes('audio'));
+    return flashIds.length ? flashIds : ids.filter((id) => id.startsWith('gemini'));
+  } catch {
+    return [];
+  }
+}
+
+async function generateWithFallback(env, prompt) {
+  const tried = new Set();
+  let lastResult = null;
+
+  for (const model of getCandidateModels(env)) {
+    tried.add(model);
+    lastResult = await callGeminiModel(model, env.GEMINI_API_KEY, prompt);
+    if (lastResult.ok || lastResult.status !== 404) return lastResult;
+  }
+
+  const discovered = await discoverFlashModels(env.GEMINI_API_KEY);
+  for (const model of discovered) {
+    if (tried.has(model)) continue;
+    tried.add(model);
+    lastResult = await callGeminiModel(model, env.GEMINI_API_KEY, prompt);
+    if (lastResult.ok || lastResult.status !== 404) return lastResult;
+  }
+
+  return lastResult;
+}
+
 export default {
   async fetch(request, env) {
-    const origin = env.ALLOWED_ORIGIN || '*';
-    if (request.method === 'OPTIONS') return json({}, 204, origin);
+    const origin = resolveCorsOrigin(request, env);
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: corsHeaders(origin) });
+    }
     const pathname = new URL(request.url).pathname;
     if (request.method === 'GET' && pathname.endsWith('/api/health')) {
       return json({ ok: true, worker: 'weather-mission-ai', geminiConfigured: Boolean(env.GEMINI_API_KEY) }, 200, origin);
@@ -70,23 +171,19 @@ export default {
 
     try {
       const input = await request.json();
-      const geminiResponse = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${env.GEMINI_API_KEY}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: promptFor(input) }] }],
-            generationConfig: { temperature: 0.7, maxOutputTokens: 900, responseMimeType: 'application/json' }
-          })
-        }
-      );
-      if (!geminiResponse.ok) return json({ error: `Gemini API request failed (HTTP ${geminiResponse.status})`, code: 'GEMINI_REQUEST_FAILED' }, 502, origin);
-      const modelData = await geminiResponse.json();
-      const text = modelData.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      const result = await generateWithFallback(env, promptFor(input));
+      if (!result?.ok) {
+        const detail = result?.data?.error?.message ? `: ${result.data.error.message}` : '';
+        return json(
+          { error: `Gemini API request failed (HTTP ${result?.status ?? 502})${detail}`, code: 'GEMINI_REQUEST_FAILED' },
+          502,
+          origin
+        );
+      }
+      const text = result.data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
       const missions = validatePayload({ ...input, ...extractJson(text) });
       if (!missions.length) return json({ error: 'Gemini returned no safe missions', code: 'NO_SAFE_MISSION' }, 502, origin);
-      return json({ missions, source: 'gemini' }, 200, origin);
+      return json({ missions, source: 'gemini', model: result.model }, 200, origin);
     } catch (error) {
       return json({ error: error instanceof Error ? error.message : 'AI request failed', code: 'INVALID_GEMINI_RESPONSE' }, 502, origin);
     }
