@@ -1,4 +1,4 @@
-const CACHE_NAME = 'life-pilot-shell-v9';
+const CACHE_NAME = 'life-pilot-shell-v10';
 const SHELL = ['./', './index.html', './style.css', './app.js', './weather.js', './mission.js', './ai.js', './ai-config.js', './profile.js', './intervention.js', './manifest.json'];
 
 self.addEventListener('install', event => {
@@ -13,9 +13,10 @@ self.addEventListener('activate', event => {
 
 self.addEventListener('fetch', event => {
   if (new URL(event.request.url).origin !== self.location.origin) return;
-  event.respondWith(caches.match(event.request).then(cached => cached || fetch(event.request).then(response => {
+  const request = event.request;
+  event.respondWith(fetch(request).then(response => {
     const copy = response.clone();
-    caches.open(CACHE_NAME).then(cache => cache.put(event.request, copy));
+    caches.open(CACHE_NAME).then(cache => cache.put(request, copy));
     return response;
-  })));
+  }).catch(() => caches.match(request)));
 });
