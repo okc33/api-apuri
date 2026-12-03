@@ -1,133 +1,118 @@
-# Weather Mission
+# Life Pilot: Reboot
 
-> **「今日の天気を、今日の行動に変える。」**  
-> Open-Meteo API の気象データを取得・解析し、その日の環境条件に応じた最適な生活改善ミッションを自動選定・提案するレトロRPG風Webアプリケーション。
+天気と利用者のコンディションを、無理なく実行できる「今日のミッション」に変換するレトロゲーム風 PWA です。Open-Meteo の気象データを安全ルールで判定し、7 人の AI パイロットが生活改善をサポートします。
 
----
+本リポジトリは、大学の経営情報システム系ゼミにおける REST API 活用実習と、卒業制作 **Life Pilot: Reboot** の先行開発を兼ねています。
 
-## 1. アプリケーション概要
+## 公開先
 
-Weather Mission は、大学の経営情報システム（MIS）系ゼミにおける「外部データ（REST API）の業務・意思決定への活用」の実習、および卒業制作「**Life Pilot: Reboot**」の先行開発プロトタイプとして開発された 1 画面完結型の Web アプリケーションです。
+- GitHub Pages: <https://okc33.github.io/api-apuri/>
+- Repository: <https://github.com/okc33/api-apuri>
 
-単なる「天気の閲覧」にとどまらず、取得した気象データ（最高気温、天候コード、降水確率）をリアルタイムに評価・加工し、利用者の行動意思決定（室内ストレッチ、屋内運動、屋外ウォーキングなど）に変換するデータ活用サイクルを体験できます。
+## 主な機能
 
----
+- 名古屋・東京・大阪の天気を Open-Meteo Weather Forecast API から取得
+- ブラウザの Geolocation API による現在地の天気取得（座標は保存せずメモリ上だけで利用）
+- 現在気温、天候、今日の予想最高気温、最大降水確率の表示
+- 気分（絶好調／ふつう／ちょっと不調／サボり気味）に合わせたミッション調整
+- 天候条件に応じた固定ミッションの自動選定と、選定理由の表示
+- 猛暑・大雨／雷雨・高降水確率・寒冷・快適な晴天を確認できる DEMO シナリオ
+- 4〜5 問の相性診断と、7 人のパイロットからの選択・変更
+- Gemini API による人格別のミッション候補生成（利用できない場合は固定ミッションを継続）
+- ミッションのタイマー、手動完了、達成ログ（最大 30 件）
+- Speech Synthesis、バイブレーション、シェイク検知、水平設置判定、ブラウザ通知
+- プロフィール、診断結果、設定、達成ログの localStorage 保存
+- Service Worker によるオフライン時のアプリシェルキャッシュと PWA 対応
 
-## 2. 学習目的と背景教材
+## ミッション判定
 
-### 学習目的
-- **REST API / HTTP GET の理解**: エンドポイント、URL クエリパラメータの設計
-- **JavaScript 非同期通信**: `fetch()` と `async/await` による安全な通信制御
-- **データ解析と条件分岐**: JSON レスポンスからの必要情報抽出と優先順位付き意思決定
-- **堅牢なエラーハンドリング**: タイムアウト、HTTP ステータス検証、欠損値対策
-- **Web 標準技術での構築**: フレームワークに依存しない Vanilla JavaScript (ES Modules) 設計
+天気に応じて、上から順に最初に一致したルールを適用します。
 
-### 参考教材
-- 河合勝彦 (2026) 『Web アプリ開発に役立つ API 利用ガイド Python と uv で試す 94 の API』
-- 河合勝彦 (2026) 『システム連携の基礎 REST API を使ったデータ取得と業務改善』
+| 優先度 | ルール | 条件 | 提案 |
+|:---:|:---|:---|:---|
+| 1 | `EXTREME_HEAT` | 予想最高気温が 35℃以上 | 室内ストレッチ（5分） |
+| 2 | `SEVERE_WEATHER` | WMO コード 65, 67, 82, 95, 96, 99 | 屋内運動（5分） |
+| 3 | `HIGH_PRECIP_PROB` | 最大降水確率が 60%以上 | 室内運動（10分） |
+| 4 | `COLD_WEATHER` | 予想最高気温が 10℃未満 | 室内ウォームアップ（5分） |
+| 5 | `OUTDOOR_WALK` | 上記以外 | 屋外ウォーキング（10分） |
+| - | `DATA_FALLBACK` | 重要な気象データが欠損 | 室内の軽いリフレッシュ（3分） |
 
----
+同じ天候でも、低調時は回復を優先し、サボり気味のときは再起動しやすい内容に調整します。猛暑・荒天・寒冷・気温不明時には、AI 候補生成でも屋外ミッションを許可しません。
 
-## 3. システムアーキテクチャ & 使用技術
+## パイロット
 
-- **フロントエンド**: HTML5, CSS3, Vanilla JavaScript (ES Modules)
-- **気象データプロバイダ**: [Open-Meteo Weather Forecast API](https://open-meteo.com/en/docs)
-  - エンドポイント: `https://api.open-meteo.com/v1/forecast`
-  - 認証: 不要（非商用無料枠）
-  - パラメータ: `current=temperature_2m,weather_code`, `daily=temperature_2m_max,precipitation_probability_max`, `timezone=Asia/Tokyo`, `forecast_days=1`
-- **データ永続化**: Web Storage (LocalStorage)
-- **テスト・品質検証**: Node.js `node:assert` による単体テスト (全15テストPASS), Puppeteer による実機画面キャプチャ
+相性診断は医学的な診断ではなく、行動サポートの距離感を選ぶための機能です。診断結果は Gemini を利用できない場合もローカル判定で生成されます。
 
----
+`dog`、`grandma`、`operator`、`scientist`、`lady`、`sergeant`、`blackcat` の 7 人を収録しています。診断結果に縛られず、いつでも一覧から変更できます。
 
-## 4. ミッション判定ルール（優先順位付き条件分岐）
+## 技術構成
 
-優先度の高い条件を上から順に判定し、必ず最大1件のミッションを選定します。
+- フロントエンド: HTML5 / CSS3 / Vanilla JavaScript（ES Modules）
+- 気象 API: [Open-Meteo Weather Forecast API](https://open-meteo.com/en/docs)
+- AI: Google Gemini API（Cloudflare Workers 経由）
+- 端末機能: Geolocation API、Speech Synthesis、Vibration API、DeviceMotion、DeviceOrientation、Notifications
+- 永続化: `localStorage`
+- PWA: `manifest.json`、`sw.js`、GitHub Pages
+- テスト: Node.js 標準 `assert`、Puppeteer 用の検証スクリプト
 
-| 優先度 | ルールID | 判定条件 | 提案ミッション | カテゴリ / 所要時間 |
-|:---:|:---|:---|:---|:---:|
-| **1** | `EXTREME_HEAT` | 今日の予想最高気温 $\ge 35.0^\circ\text{C}$ | 室内で軽くストレッチ | 室内ストレッチ (5分) |
-| **2** | `SEVERE_WEATHER` | 大雨・雷雨コード (WMO 65, 67, 82, 95, 96, 99) | 屋内で5分間運動 | 室内運動 (5分) |
-| **3** | `HIGH_PRECIP_PROB` | 今日の最大降水確率 $\ge 60\%$ | 室内で10分間運動 | 室内運動 (10分) |
-| **4** | `COLD_WEATHER` | 今日の予想最高気温 $< 10.0^\circ\text{C}$ | 暖かい室内で軽く身体を動かす | 室内運動 (5分) |
-| **5** | `OUTDOOR_WALK` | 上記いずれにも非該当（好天条件） | 外に出て10分間歩く | 屋外歩行 (10分) |
-| **-** | `DATA_FALLBACK` | 気象データの欠損（気温取得不可など） | 室内で姿勢を正して深呼吸 | 室内ストレッチ (3分) |
+主要ファイル:
 
-> ⚠️ **安全上の注記**: 本ルールは教育実習用の暫定ルールであり、医学・気象学的な保証はありません。急な体調不良や局地的気象の悪化時は直ちに行動を中止・変更してください。
+| ファイル | 役割 |
+|:---|:---|
+| `index.html` | 画面構成と UI |
+| `app.js` | 画面遷移、状態管理、イベント処理 |
+| `weather.js` | Open-Meteo 通信、WMO コード変換、DEMO データ |
+| `mission.js` | 天候・気分からのミッション判定 |
+| `profile.js` | パイロット、プロフィール、診断結果の管理 |
+| `ai.js` | Gemini Worker 通信、ローカル診断、候補の再検証 |
+| `intervention.js` | 音声、振動、センサー、通知の制御 |
+| `worker/src/index.js` | Gemini API のプロキシ、CORS、入力・出力検証 |
 
----
+## ローカルで起動
 
-## 5. 主要機能
-
-1. **3大都市のワンクリック切り替え**: 名古屋・東京・大阪の気象テレメトリを即座に取得・反映。
-2. **リアルタイム・テレメトリ表示**: 現在気温、WMO天候アイコン、最高気温、降水確率、受信時刻を表示。
-3. **意思決定理由の可視化**: なぜそのミッションが選ばれたのか（WHY）を明示し、納得感のある行動変容を促進。
-4. **ミッション完了トグル & ログ記録**: 「MISSION COMPLETE!」操作により達成状態を記録し、LocalStorage に最新30件を保存。いつでも取消やログ消去が可能。
-5. **検証用 DEMO シナリオ切替機能**: 猛暑日、大雨・雷雨、高降水確率、寒冷日、好天日の各条件分岐を発表・評価時に即座に実演可能。
-6. **オリジナル・レトロ携帯ゲーム風 UI**: ドット絵調フォント（DotGothic16 / Press Start 2P）、ピクセルボーダー、控えめな走査線エフェクトによるレトロフューチャーな世界観。
-
----
-
-## 6. ローカルでの実行・テスト方法
-
-### 動作要件
-- モダンWebブラウザ（Chrome, Edge, Firefox, Safari 等）
-- Node.js (v18以上推奨) または Python 3
-
-### ローカル起動
-ES Modules を使用しているため、HTTP サーバー経由で開きます。
+ES Modules と Service Worker を使うため、`file://` ではなく HTTP サーバー経由で起動してください。
 
 ```bash
-# Node.js を使用する場合
 npx serve .
-
-# または Python を使用する場合
+# または
 python -m http.server 8000
 ```
-ブラウザで `http://localhost:8000/` を開いて動作を確認します。
 
-### 単体テストの実行
+ブラウザで <http://localhost:8000/>（`serve` の場合は表示された URL）を開きます。
+
+## テスト
+
+```bash
+npm install
+npm test
+```
+
+個別に実行する場合:
+
 ```bash
 node tests/mission.test.js
+node tests/ai.test.js
+node tests/profile.test.js
 ```
 
----
+## Gemini Worker の設定
 
-## 7. 卒業制作「Life Pilot: Reboot」への発展構想
+AI 機能は必須ではありません。未設定・通信失敗・不正なレスポンスの場合は、相性診断はローカル診断へ、ミッションは固定ルールへフォールバックします。
 
-本アプリ「Weather Mission」は、卒業制作として開発予定のレトロゲーム風PWA『**Life Pilot: Reboot**』（AI人格が利用者を機体とし、パイロットとして生活改善指令を下す生活リズムハックアプリ）のコアエンジン先行開発です。
+本番で AI を有効にする場合:
 
-```
-[ Weather Mission (現在) ]
-  天気API ──> 決定的ルール分岐 ──> 行動ミッション提案
+1. `worker/` で Cloudflare にログインする。
+2. `wrangler secret put GEMINI_API_KEY` で API キーを Worker Secret に登録する。
+3. `worker/wrangler.toml` の `ALLOWED_ORIGIN` を公開サイトの Origin に設定する。
+4. `worker/` から `wrangler deploy` を実行する。
+5. デプロイされた Worker の `/api/missions` URL を `ai-config.js` の `WEATHER_MISSION_AI_ENDPOINT` に設定する。
 
-          ↓↓↓ 発展・統合
+API キーを `ai-config.js` やフロントエンドへ直接書き込まないでください。疎通確認には Worker の `/api/health` を利用できます。
 
-[ Life Pilot: Reboot (卒業制作) ]
-  【外部・生体環境データ】
-    ・天気予報 (Open-Meteo) ──┐
-    ・利用者の気分・疲労度 ───┼──> 【安全決定エンジン (mission.js 拡張)】
-    ・時刻・スケジュール ────┘          │
-                                       │ 決定ミッション
-                                       ▼
-  【AI人格パイロット (Gemini API 連携)】
-    ・鬼軍曹 / 愛犬 / 執事 ─────────> 【人格セリフ生成】
-                                       │ 「外は雨だ！室内訓練に切り替えろ！」
-                                       ▼
-  【バトルミッションPWA】
-    ・スマホ傾き・加速度センサーによる達成検知
-    ・シンクロ率・サボりツケなどのゲームループ
-    ・オフライン対応 PWA (Service Worker)
-```
+## 安全上の注意
 
-### 再利用資産
-- `weather.js`: 天候データ取得とエラーハンドリング機構をそのまま PWA の環境センサー部として再利用。
-- `mission.js`: 行動内容と安全性の決定権をアプリ側に残す「安全ファースト」アーキテクチャの基盤として継承（生成AIには行動決定権を持たせず、セリフ表現のみを任せる設計）。
-- **LocalStorage 設計**: ミッション履歴と達成度管理ロジックを PWA のローカルステート管理へ発展。
+このアプリは医療機器・医療行為ではありません。ミッションは軽い生活改善の提案であり、体調や天候に不安がある場合は実行を中止してください。AI が生成した候補も、クライアントと Worker の両方でカテゴリ・時間・屋外行動の安全条件を検証します。
 
----
+## ライセンス・クレジット
 
-## 8. 公開URL
-
-- **GitHub Repository**: https://github.com/okc33/api-apuri
-- **GitHub Pages**: https://okc33.github.io/api-apuri/
+気象データには Open-Meteo を使用しています。キャラクターアート、UI、アプリケーションコードは本リポジトリの制作物です。
