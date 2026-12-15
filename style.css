@@ -979,9 +979,10 @@ select {
 
 .character-card {
   display: grid;
-  grid-template-columns: 62px 1fr;
+  grid-template-columns: 68px 1fr;
   gap: 10px;
   align-items: start;
+  min-height: 110px;
   background: linear-gradient(155deg, rgba(58, 48, 138, 0.92), rgba(38, 30, 102, 0.95));
   border: 2px solid #9a91ed;
   border-radius: 12px;
@@ -1029,7 +1030,8 @@ select {
 .character-icon[src*="pilot-scientist.png"],
 .character-icon[src*="pilot-lady.png"],
 .character-icon[src*="pilot-sergeant.png"] {
-  height: 48px;
+  width: 68px;
+  height: 78px;
 }
 
 .character-card h3 {
