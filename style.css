@@ -271,7 +271,7 @@ select {
 
 .mentor-art {
   width: 130px;
-  height: 132px;
+  height: 100px;
   object-fit: cover;
   object-position: top center;
   filter: drop-shadow(3px 4px 0 rgba(16, 10, 52, 0.65));
@@ -761,7 +761,7 @@ select {
 }
 
 .complete-art {
-  height: 150px;
+  height: 112px;
   width: 170px;
   object-fit: contain;
   object-position: bottom;
@@ -1029,7 +1029,7 @@ select {
 .character-icon[src*="pilot-scientist.png"],
 .character-icon[src*="pilot-lady.png"],
 .character-icon[src*="pilot-sergeant.png"] {
-  height: 64px;
+  height: 48px;
 }
 
 .character-card h3 {
@@ -1088,7 +1088,7 @@ select {
 
 .pilot-summary-icon {
   width: 48px;
-  height: 58px;
+  height: 42px;
   vertical-align: middle;
   object-fit: contain;
   object-position: bottom;
