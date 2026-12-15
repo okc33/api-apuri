@@ -271,9 +271,9 @@ select {
 
 .mentor-art {
   width: 130px;
-  height: 150px;
-  object-fit: contain;
-  object-position: bottom;
+  height: 132px;
+  object-fit: cover;
+  object-position: top center;
   filter: drop-shadow(3px 4px 0 rgba(16, 10, 52, 0.65));
 }
 
@@ -761,7 +761,7 @@ select {
 }
 
 .complete-art {
-  height: 160px;
+  height: 150px;
   width: 170px;
   object-fit: contain;
   object-position: bottom;
@@ -1003,6 +1003,33 @@ select {
   border-radius: 10px;
   background: #241d63;
   image-rendering: auto;
+}
+
+.complete-art[src*="pilot-grandma.png"],
+.complete-art[src*="pilot-operator.png"],
+.complete-art[src*="pilot-scientist.png"],
+.complete-art[src*="pilot-lady.png"],
+.complete-art[src*="pilot-sergeant.png"],
+.character-icon[src*="pilot-grandma.png"],
+.character-icon[src*="pilot-operator.png"],
+.character-icon[src*="pilot-scientist.png"],
+.character-icon[src*="pilot-lady.png"],
+.character-icon[src*="pilot-sergeant.png"],
+.pilot-summary-icon[src*="pilot-grandma.png"],
+.pilot-summary-icon[src*="pilot-operator.png"],
+.pilot-summary-icon[src*="pilot-scientist.png"],
+.pilot-summary-icon[src*="pilot-lady.png"],
+.pilot-summary-icon[src*="pilot-sergeant.png"] {
+  object-fit: cover;
+  object-position: top center;
+}
+
+.character-icon[src*="pilot-grandma.png"],
+.character-icon[src*="pilot-operator.png"],
+.character-icon[src*="pilot-scientist.png"],
+.character-icon[src*="pilot-lady.png"],
+.character-icon[src*="pilot-sergeant.png"] {
+  height: 64px;
 }
 
 .character-card h3 {
