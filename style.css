@@ -353,34 +353,46 @@ select {
 }
 
 .condition-icon {
-  width: 36px;
-  height: 36px;
+  width: 34px;
+  height: 34px;
   display: grid;
   place-items: center;
   border-radius: 50%;
-  font-size: 20px;
-  background: #8ff5ad;
-  color: #105e33;
-  border: 2px solid #41a85e;
+  background: linear-gradient(155deg, #b8ffd0 0%, #7eeea4 100%);
+  color: #145e36;
+  border: 2px solid #49b86c;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.7), 0 2px 0 rgba(20, 14, 64, 0.16);
   flex-shrink: 0;
+  transition: transform 0.15s ease;
+}
+
+.condition-icon svg {
+  width: 26px;
+  height: 26px;
+  display: block;
+  image-rendering: pixelated;
+}
+
+.condition-item.selected .condition-icon {
+  transform: scale(1.08);
 }
 
 .condition-icon.normal {
-  background: #a8cbff;
+  background: linear-gradient(155deg, #d1e7ff 0%, #99c3ff 100%);
   color: #244ea3;
-  border-color: #5c8be6;
+  border-color: #6596ed;
 }
 
 .condition-icon.low {
-  background: #ffe3ad;
-  color: #8a4c28;
-  border-color: #e09f4c;
+  background: linear-gradient(155deg, #fff0c7 0%, #ffd28a 100%);
+  color: #824926;
+  border-color: #e39e4b;
 }
 
 .condition-icon.debt {
-  background: #ecc4ff;
-  color: #6a288a;
-  border-color: #b46ee0;
+  background: linear-gradient(155deg, #f8dbff 0%, #dfb0ff 100%);
+  color: #67278a;
+  border-color: #b773e6;
 }
 
 .mini-panel,
